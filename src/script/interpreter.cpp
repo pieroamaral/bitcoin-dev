@@ -12,7 +12,6 @@
 #include <crypto/shrincs.h>
 #include <prevector.h>
 #include <pubkey.h>
-#include <script/p521.h>
 #include <script/script.h>
 #include <serialize.h>
 #include <span.h>
@@ -2085,7 +2084,7 @@ bool GenericTransactionSignatureChecker<T>::CheckP2MRSignature(std::span<const u
 template <class T>
 bool GenericTransactionSignatureChecker<T>::VerifyP521TapscriptSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const
 {
-    return P521Verify(sig, pubkey, sighash);
+    return p521::VerifyPacked(sighash, sig, pubkey);
 }
 
 template <class T>

@@ -69,7 +69,6 @@ pub fn get_subtrees() -> Vec<&'static str> {
         "src/leveldb",
         "src/minisketch",
         "src/secp256k1",
-        "src/secp521r1",
     ]
 }
 

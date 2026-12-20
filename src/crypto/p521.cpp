@@ -4,12 +4,15 @@
 
 #include <crypto/p521.h>
 
+#include <crypto/common.h>
+#include <crypto/sha3.h>
 #include <crypto/sha512.h>
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string_view>
 
@@ -416,8 +419,8 @@ std::optional<Affine> ToAffine(const Jacobian& a)
     return Affine{Mul(a.x, zinv2), Mul(a.y, Mul(zinv, zinv2))};
 }
 
-/** The point with X coordinate x and even Y coordinate, if x is on the curve. */
-std::optional<Affine> LiftX(Bytes x_bytes)
+/** The point with X coordinate x and a Y coordinate of the given parity, if x is on the curve. */
+std::optional<Affine> LiftX(Bytes x_bytes, bool odd = false)
 {
     const auto x{FeFromBytes(x_bytes)};
     if (!x) return std::nullopt;
@@ -426,8 +429,136 @@ std::optional<Affine> LiftX(Bytes x_bytes)
     const Fe rhs{Add(Mul(Sub(Sqr(*x), Add(FE_ONE, Add(FE_ONE, FE_ONE))), *x), B)};
     auto y{Sqrt(rhs)};
     if (!y) return std::nullopt;
-    if (IsOdd(*y)) y = Negate(*y);
+    if (IsOdd(*y) != odd) y = Negate(*y);
     return Affine{*x, *y};
+}
+
+/** The bit of a packed66 encoding that holds the parity of Y, and those that must be zero. */
+constexpr unsigned char PACKED_PARITY{0x80}, PACKED_RESERVED{0x7e};
+
+/** decode_point of bip-p521-schnorr. */
+std::optional<Affine> DecodePacked(Bytes enc)
+{
+    if (enc.size() != ELEMENT_SIZE || (enc[0] & PACKED_RESERVED)) return std::nullopt;
+    Element x;
+    std::copy(enc.begin(), enc.end(), x.begin());
+    x[0] &= ~PACKED_PARITY;
+    return LiftX(x, enc[0] & PACKED_PARITY);
+}
+
+/** encode_point of bip-p521-schnorr. */
+Element EncodePacked(const Affine& a)
+{
+    Element out{FeToBytes(a.x)};
+    if (IsOdd(a.y)) out[0] |= PACKED_PARITY;
+    return out;
+}
+
+/** x mod n for 0 <= x < 2^528, as n > 2^520: subtract n * 2^k while it fits, k = 7..0. */
+Element ReduceModN(Element x)
+{
+    for (int k = 7; k >= 0; --k) {
+        // m = n * 2^k, with the bits shifted out of 66 bytes in the top byte.
+        std::array<unsigned char, ELEMENT_SIZE + 1> m{}, wide{};
+        unsigned carry{0};
+        for (size_t i = ELEMENT_SIZE; i-- > 0;) {
+            const unsigned v{(unsigned{CURVE_N[i]} << k) | carry};
+            m[i + 1] = v & 0xff;
+            carry = v >> 8;
+        }
+        m[0] = carry;
+        std::copy(x.begin(), x.end(), wide.begin() + 1);
+        if (std::ranges::lexicographical_compare(wide, m)) continue;
+        int borrow{0};
+        for (size_t i = ELEMENT_SIZE + 1; i-- > 0;) {
+            const int v{int{wide[i]} - int{m[i]} - borrow};
+            wide[i] = v & 0xff;
+            borrow = v < 0;
+        }
+        std::copy(wide.begin() + 1, wide.end(), x.begin());
+    }
+    return x;
+}
+
+/** A SHAKE256 sponge (FIPS 202), absorbing then squeezing. */
+class Shake256
+{
+    static constexpr size_t RATE{136};
+    uint64_t m_state[25]{};
+    size_t m_pos{0};
+
+    void XorByte(unsigned char b) { m_state[m_pos / 8] ^= uint64_t{b} << (8 * (m_pos % 8)); }
+
+public:
+    Shake256& Write(Bytes data)
+    {
+        for (const unsigned char b : data) {
+            XorByte(b);
+            if (++m_pos == RATE) {
+                KeccakF(m_state);
+                m_pos = 0;
+            }
+        }
+        return *this;
+    }
+
+    void Squeeze(std::span<unsigned char> out)
+    {
+        XorByte(0x1f);
+        m_pos = RATE - 1;
+        XorByte(0x80);
+        KeccakF(m_state);
+        for (size_t i = 0; i < out.size(); ++i) {
+            if (i > 0 && i % RATE == 0) KeccakF(m_state);
+            out[i] = m_state[(i % RATE) / 8] >> (8 * (i % 8));
+        }
+    }
+};
+
+/** hash_to_scalar of bip-p521-schnorr: int(expand(tag, parts...)) mod n, big-endian. */
+Element HashToScalar(std::string_view tag, std::initializer_list<Bytes> parts)
+{
+    Shake256 shake;
+    auto frame = [&](Bytes data) {
+        unsigned char size[8];
+        WriteBE64(size, data.size());
+        shake.Write(size).Write(data);
+    };
+    auto text = [](std::string_view s) { return Bytes{reinterpret_cast<const unsigned char*>(s.data()), s.size()}; };
+    frame(text("libp521/v4"));
+    frame(text("SHAKE256"));
+    frame(text(tag));
+    unsigned char out_size[8];
+    WriteBE64(out_size, ELEMENT_SIZE);
+    shake.Write(out_size);
+    for (const Bytes part : parts) frame(part);
+    Element out;
+    shake.Squeeze(out);
+    return ReduceModN(out);
+}
+
+/** s*G - e*P, with both scalars processed together, or nothing for the point at infinity.
+ *  s and e are big-endian numbers below 2^521. */
+std::optional<Affine> SGMinusEP(Bytes s, Bytes e, const Affine& P)
+{
+    static const Affine G{FeFromConstant(CURVE_GX), FeFromConstant(CURVE_GY)};
+    const Affine neg_p{P.x, Negate(P.y)};
+    const auto g_minus_p{ToAffine(AddAffine(FromAffine(G), neg_p))};
+    Jacobian acc;
+    for (unsigned i = BITS; i-- > 0;) {
+        acc = Double(acc);
+        const bool s_bit{GetBit(s, i)};
+        const bool e_bit{GetBit(e, i)};
+        if (s_bit && e_bit) {
+            // G - P is the point at infinity when P is G.
+            if (g_minus_p) acc = AddAffine(acc, *g_minus_p);
+        } else if (s_bit) {
+            acc = AddAffine(acc, G);
+        } else if (e_bit) {
+            acc = AddAffine(acc, neg_p);
+        }
+    }
+    return ToAffine(acc);
 }
 
 Element TaggedChallenge(Bytes r, Bytes pubkey, Bytes message)
@@ -468,29 +599,25 @@ bool VerifySchnorr(Bytes message, Bytes sig, Bytes pubkey)
     if (!std::ranges::lexicographical_compare(s_bytes, CURVE_N)) return false;
     const Element e{TaggedChallenge(r_bytes, pubkey, message)};
 
-    // R = s*G - e*P, with both scalars processed together.
-    static const Affine G{FeFromConstant(CURVE_GX), FeFromConstant(CURVE_GY)};
-    const Affine neg_p{P->x, Negate(P->y)};
-    const auto g_minus_p{ToAffine(AddAffine(FromAffine(G), neg_p))};
-    Jacobian acc;
-    for (unsigned i = BITS; i-- > 0;) {
-        acc = Double(acc);
-        const bool s_bit{GetBit(s_bytes, i)};
-        const bool e_bit{GetBit(e, i)};
-        if (s_bit && e_bit) {
-            // G - P is the point at infinity when P is G.
-            if (g_minus_p) acc = AddAffine(acc, *g_minus_p);
-        } else if (s_bit) {
-            acc = AddAffine(acc, G);
-        } else if (e_bit) {
-            acc = AddAffine(acc, neg_p);
-        }
-    }
-
-    const auto R{ToAffine(acc)};
+    const auto R{SGMinusEP(s_bytes, e, *P)};
     if (!R) return false;
     if (IsOdd(R->y)) return false;
     return std::ranges::equal(FeToBytes(R->x), r_bytes);
+}
+
+bool VerifyPacked(Bytes message, Bytes sig, Bytes pubkey)
+{
+    if (pubkey.size() != PUBKEY_SIZE || sig.size() != SIGNATURE_SIZE) return false;
+    const auto P{DecodePacked(pubkey)};
+    if (!P) return false;
+    const Bytes r_bytes{sig.first(ELEMENT_SIZE)};
+    const Bytes s_bytes{sig.subspan(ELEMENT_SIZE)};
+    if (!std::ranges::lexicographical_compare(s_bytes, CURVE_N)) return false;
+    const Element e{HashToScalar("schnorr/challenge", {r_bytes, pubkey, message})};
+    // Equivalent to decoding r as R and checking s*G = R + e*P (bip-p521-schnorr):
+    // a point has one encoding, and one that does not decode matches no point.
+    const auto R{SGMinusEP(s_bytes, e, *P)};
+    return R && std::ranges::equal(EncodePacked(*R), r_bytes);
 }
 
 } // namespace p521

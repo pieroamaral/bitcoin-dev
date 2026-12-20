@@ -19,6 +19,10 @@
  *    "P521Schnorr/challenge". The order of the curve is larger than 2^512, so e
  *    needs no reduction.
  *
+ * VerifyPacked() verifies the other scheme of this file, bip-p521-schnorr (libp521/v4),
+ * used by 66-byte keys in tapscript (bip-p521-tapscript): keys and R are packed66
+ * points (x with the parity of y in the top bit), and the challenge is SHAKE256 based.
+ *
  * Only verification is implemented. It handles public data only and is not
  * constant time.
  */
@@ -43,6 +47,17 @@ bool IsValidPubKey(std::span<const unsigned char> pubkey);
 bool VerifySchnorr(std::span<const unsigned char> message,
                    std::span<const unsigned char> sig,
                    std::span<const unsigned char> pubkey);
+
+/**
+ * Verify a bip-p521-schnorr signature (132 bytes) under a packed66 public key
+ * (66 bytes).
+ *
+ * @return true if and only if sig is a valid signature of message under pubkey.
+ *         Malformed input of any size is rejected, never an error.
+ */
+bool VerifyPacked(std::span<const unsigned char> message,
+                  std::span<const unsigned char> sig,
+                  std::span<const unsigned char> pubkey);
 
 } // namespace p521
 
