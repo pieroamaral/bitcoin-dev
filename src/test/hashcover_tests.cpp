@@ -320,7 +320,7 @@ BOOST_AUTO_TEST_CASE(activation_height)
     const auto params{CChainParams::SigNet(shrincsnet)};
     BOOST_CHECK_EQUAL(params->GetConsensus().HashCoverHeight, 1850);
     BOOST_CHECK_EQUAL(params->GetConsensus().DeploymentHeight(Consensus::DEPLOYMENT_HASHCOVER), 1850);
-    BOOST_CHECK_EQUAL(params->GetConsensus().DeploymentHeight(Consensus::DEPLOYMENT_P521), 7000);
+    BOOST_CHECK_EQUAL(params->GetConsensus().DeploymentHeight(Consensus::DEPLOYMENT_P521), 6990);
 
     // Each deployment can be overridden independently.
     shrincsnet.dep_opts.activation_heights[Consensus::DEPLOYMENT_HASHCOVER] = 2000;

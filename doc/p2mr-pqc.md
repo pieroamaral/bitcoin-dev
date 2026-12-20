@@ -283,14 +283,15 @@ and in the mempool.
 
 The [P-521 tapscript draft](https://github.com/rbitcoin-org/bips/blob/e763b36efe1c661eb56c678a6bf3048065a2375f/bip-p521-tapscript.md)
 applies to Taproot and to HashCover P2MR leaves of version `0xc0`. Nodes using
-the SHRINCSnet signet challenge enforce it from **block 7000**. Use
+the SHRINCSnet signet challenge enforce it from **block 6990**. Use
 `-testactivationheight=p521@<height>` to override the height or enable the
 rules on regtest. Before activation any non-empty signature satisfies a
 66-byte key under the unknown-key rule.
 
 Once active, `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` and `OP_CHECKSIGADD` verify
 66-byte [packed P-521 keys](https://github.com/rbitcoin-org/bips/blob/e763b36efe1c661eb56c678a6bf3048065a2375f/bip-p521-schnorr.md)
-using libp521/v4 (SHAKE256) and `key_version` `0x04`. Each non-empty signature
+using libp521/v4 (SHAKE256) and `key_version` `0x04`. `src/crypto/p521.cpp` verifies
+both P-521 schemes with the same curve arithmetic. Each non-empty signature
 costs 201 validation weight units. Relay allows 133-byte items for a 66-byte push
 immediately followed by one of these opcodes. The 5778-byte `OP_CHECKSHRINCS*`
 limit takes precedence. The x-only P-521 scheme in `0xc2` and `0xc4` uses
