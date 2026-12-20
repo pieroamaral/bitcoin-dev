@@ -63,7 +63,11 @@ from test_framework.util import assert_equal
 from test_framework.wallet import MiniWallet
 
 HASHCOVER_HEIGHT = 1850
-P521_HEIGHT = 7000
+# Any height above the tip that the HashCover checks reach. The height of SHRINCSnet is
+# checked by the unit test hashcover_tests/activation_height.
+P521_HEIGHT = 2000
+# In parentheses: the other P-521 errors start with the same words.
+ERR_P521_SIG = "(Invalid P-521 signature)"
 AMOUNT = 100_000
 FEE = 10_000
 
@@ -345,8 +349,8 @@ class HashCoverP2MRTest(BitcoinTestFramework):
         assert_equal(node.getdeploymentinfo()["deployments"]["p521"], {"type": "buried", "active": True, "height": P521_HEIGHT})
         assert self.mempool(valid)["allowed"]
         invalid = self.build(utxos, tree, "primary", lambda tx, sp: [bytes(132)])
-        assert "Invalid P-521 signature" in self.mempool(invalid)["reject-reason"]
-        self.block_submit([invalid], "Invalid P-521 signature", "bad signature at activation")
+        assert ERR_P521_SIG in self.mempool(invalid)["reject-reason"]
+        self.block_submit([invalid], ERR_P521_SIG, "bad signature at activation")
         invalid.wit.vtxinwit[0].scriptWitness.stack[0] = bytes(134)
         assert_equal(self.mempool(invalid)["reject-reason"], "bad-witness-nonstandard")
         self.block_submit([invalid], "Invalid P-521 signature size", "oversized signature at activation")
@@ -355,7 +359,7 @@ class HashCoverP2MRTest(BitcoinTestFramework):
 
         mixed = self.build(utxos, tree, "backup", triple)
         stack = mixed.wit.vtxinwit[0].scriptWitness.stack
-        for i, error in enumerate([ERR_SHRINCS_SIG, "Invalid P-521 signature", ERR_SIG]):
+        for i, error in enumerate([ERR_SHRINCS_SIG, ERR_P521_SIG, ERR_SIG]):
             sig = stack[i]
             stack[i] = sig[:-1] + bytes([sig[-1] ^ 1])
             self.block_submit([mixed], error, "each of the three signatures is required")
