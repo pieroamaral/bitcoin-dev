@@ -422,6 +422,10 @@ private:
     const PrecomputedTransactionData* txdata;
     mutable SigHashCache m_sighash_cache;
 
+    /** Compute the tapscript signature hash of a key type whose signatures are len bytes, or
+     *  len + 1 with an explicit hash type, which is removed from sig. */
+    bool TapscriptSignatureHash(uint256& sighash, std::span<const unsigned char>& sig, size_t len, uint8_t key_version, ScriptExecutionData& execdata, ScriptError err_size, ScriptError err_hashtype, ScriptError* serror) const;
+
 protected:
     virtual bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const;
     virtual bool VerifySchnorrSignature(std::span<const unsigned char> sig, const XOnlyPubKey& pubkey, const uint256& sighash) const;

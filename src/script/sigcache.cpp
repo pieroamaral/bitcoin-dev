@@ -85,18 +85,22 @@ void SignatureCache::ComputeEntryP521(uint256& entry, std::span<const unsigned c
     hasher.Write(pubkey.data(), pubkey.size()).Write(msg_size, sizeof(msg_size)).Write(msg.data(), msg.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
 }
 
+/** The entry of a signature of a 32-byte hash, with the salted hasher of its scheme. The size of the
+ *  key is fixed by the scheme, so the signature, which may vary in size, is last. */
+static void ComputeHashEntry(uint256& entry, CSHA256 hasher, const uint256& hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey)
+{
+    hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
+}
+
 void SignatureCache::ComputeEntryShrincsTapscript(uint256& entry, const uint256& hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
 {
-    // The key is 48 bytes: the signature, of variable length, is last.
-    CSHA256 hasher = m_salted_hasher_shrincs_tapscript;
-    hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
+    ComputeHashEntry(entry, m_salted_hasher_shrincs_tapscript, hash, sig, pubkey);
 }
 
 void SignatureCache::ComputeEntryP521Tapscript(uint256& entry, const uint256& hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
 {
     assert(pubkey.size() == P521_TAPSCRIPT_PUBKEY_SIZE && sig.size() == P521_TAPSCRIPT_SIGNATURE_SIZE);
-    CSHA256 hasher = m_salted_hasher_p521_tapscript;
-    hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
+    ComputeHashEntry(entry, m_salted_hasher_p521_tapscript, hash, sig, pubkey);
 }
 
 bool SignatureCache::Get(const uint256& entry, const bool erase)

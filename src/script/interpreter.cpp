@@ -2089,24 +2089,30 @@ bool GenericTransactionSignatureChecker<T>::VerifyP521TapscriptSignature(std::sp
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::TapscriptSignatureHash(uint256& sighash, std::span<const unsigned char>& sig, size_t len, uint8_t key_version, ScriptExecutionData& execdata, ScriptError err_size, ScriptError err_hashtype, ScriptError* serror) const
+{
+    if (sig.size() != len && sig.size() != len + 1) return set_error(serror, err_size);
+
+    uint8_t hashtype = SIGHASH_DEFAULT;
+    if (sig.size() == len + 1) {
+        hashtype = SpanPopBack(sig);
+        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, err_hashtype);
+    }
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::TAPSCRIPT, *this->txdata, m_mdb, key_version)) {
+        return set_error(serror, err_hashtype);
+    }
+    return true;
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckP521Signature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
 {
     assert(sigversion == SigVersion::TAPSCRIPT);
     // The caller enforces the key size and, as for Schnorr, skips empty signatures.
     assert(pubkey.size() == P521_TAPSCRIPT_PUBKEY_SIZE);
-    constexpr size_t len{P521_TAPSCRIPT_SIGNATURE_SIZE};
-    if (sig.size() != len && sig.size() != len + 1) return set_error(serror, SCRIPT_ERR_P521_SIG_SIZE);
-
-    uint8_t hashtype = SIGHASH_DEFAULT;
-    if (sig.size() == len + 1) {
-        hashtype = SpanPopBack(sig);
-        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_P521_SIG_HASHTYPE);
-    }
     uint256 sighash;
-    if (!this->txdata) return HandleMissingData(m_mdb);
-    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb, P521_TAPSCRIPT_KEY_VERSION)) {
-        return set_error(serror, SCRIPT_ERR_P521_SIG_HASHTYPE);
-    }
+    if (!TapscriptSignatureHash(sighash, sig, P521_TAPSCRIPT_SIGNATURE_SIZE, P521_TAPSCRIPT_KEY_VERSION, execdata, SCRIPT_ERR_P521_SIG_SIZE, SCRIPT_ERR_P521_SIG_HASHTYPE, serror)) return false;
     if (!VerifyP521TapscriptSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_P521_TAPSCRIPT_SIG);
     return true;
 }
@@ -2127,18 +2133,8 @@ bool GenericTransactionSignatureChecker<T>::CheckShrincsSignature(std::span<cons
     assert(!sig.empty());
     // The indicator byte fixes the signature length, so one more byte is the hash type.
     const size_t len{shrincs::SignatureSize(sig[0])};
-    if (sig.size() != len && sig.size() != len + 1) return set_error(serror, SCRIPT_ERR_SHRINCS_SIG_SIZE);
-
-    uint8_t hashtype = SIGHASH_DEFAULT;
-    if (sig.size() == len + 1) {
-        hashtype = SpanPopBack(sig);
-        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SHRINCS_SIG_HASHTYPE);
-    }
     uint256 sighash;
-    if (!this->txdata) return HandleMissingData(m_mdb);
-    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb, SHRINCS_TAPSCRIPT_KEY_VERSION)) {
-        return set_error(serror, SCRIPT_ERR_SHRINCS_SIG_HASHTYPE);
-    }
+    if (!TapscriptSignatureHash(sighash, sig, len, SHRINCS_TAPSCRIPT_KEY_VERSION, execdata, SCRIPT_ERR_SHRINCS_SIG_SIZE, SCRIPT_ERR_SHRINCS_SIG_HASHTYPE, serror)) return false;
     if (!VerifyShrincsTapscriptSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_SHRINCS_SIG);
     return true;
 }
